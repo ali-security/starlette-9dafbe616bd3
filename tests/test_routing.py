@@ -13,7 +13,7 @@ from starlette.exceptions import HTTPException
 from starlette.middleware import Middleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse, Response
-from starlette.routing import Host, Mount, NoMatchFound, Route, Router, WebSocketRoute
+from starlette.routing import Host, Match, Mount, NoMatchFound, Route, Router, WebSocketRoute
 from starlette.testclient import TestClient
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from starlette.websockets import WebSocket, WebSocketDisconnect
@@ -219,6 +219,21 @@ def test_router(client: TestClient) -> None:
     response = client.get("/static/123")
     assert response.status_code == 200
     assert response.text == "xxxxx"
+
+
+def test_route_rejects_trailing_newline(test_client_factory: TestClientFactory) -> None:
+    app = Router(
+        [
+            Route("/users", endpoint=homepage),
+            Mount("/sub", routes=[Route("/item", endpoint=homepage)]),
+        ]
+    )
+
+    with test_client_factory(app) as client:
+        assert client.get("/users").status_code == 200
+        assert client.get("/users%0A").status_code == 404
+        assert client.get("/sub/item").status_code == 200
+        assert client.get("/sub/item%0A").status_code == 404
 
 
 def test_route_converters(client: TestClient) -> None:
@@ -479,6 +494,16 @@ def test_host_reverse_urls() -> None:
         mixed_hosts_app.url_path_for("port:homepage").make_absolute_url("https://whatever")
         == "https://port.example.org:3600/"
     )
+
+
+def test_host_rejects_trailing_newline() -> None:
+    route = Host("api.example.org", app=homepage)
+
+    def host_scope(host: bytes) -> Scope:
+        return {"type": "http", "path": "/", "headers": [(b"host", host)]}
+
+    assert route.matches(host_scope(b"api.example.org"))[0] == Match.FULL
+    assert route.matches(host_scope(b"api.example.org\n"))[0] == Match.NONE
 
 
 async def subdomain_app(scope: Scope, receive: Receive, send: Send) -> None:
